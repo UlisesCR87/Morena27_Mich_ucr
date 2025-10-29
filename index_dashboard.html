@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Dashboard Interactivo — Matrices 2027</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/normalize.css@8/normalize.css" />
+  <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body { font-family: Arial, sans-serif; margin:0; padding:0; background:#f4f6f8; color:#222; }
+    header { background:#6F2A38; color:#fff; padding:16px 20px; }
+    header h1 { margin:0; font-size:20px; }
+    .container { max-width:1200px; margin:18px auto; padding:0 16px; }
+    .controls { display:flex; gap:12px; flex-wrap:wrap; margin:12px 0; align-items:center; }
+    select, input[type=text], button { padding:8px 10px; font-size:14px; }
+    .grid { display:grid; grid-template-columns: 1fr 380px; gap:16px; align-items:start; }
+    .card { background:#fff; padding:12px; border-radius:8px; box-shadow:0 4px 10px rgba(0,0,0,0.06); }
+    .cards-row { display:flex; gap:12px; margin-bottom:12px; }
+    .card .value { font-size:20px; font-weight:700; }
+    #charts { display:flex; gap:12px; margin-bottom:12px; }
+    #chart1, #chart2 { background:#fff; padding:12px; border-radius:8px; flex:1; }
+    #map { height:420px; border-radius:8px; }
+    #table-container { margin-top:12px; background:#fff; padding:8px; border-radius:8px; }
+    footer { text-align:center; padding:12px; color:#666; font-size:13px; margin-top:18px; }
+    .legend-item { display:flex; gap:8px; align-items:center; margin-right:8px; }
+    .dot { width:14px; height:14px; border-radius:50%; display:inline-block; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Dashboard Interactivo — Matrices 2027</h1>
+    <div style="font-size:13px; margin-top:6px;">Visualización dinámica de las hojas del libro</div>
+  </header>
+
+  <div class="container">
+    <div class="controls card">
+      <label for="sheetSelect">Hoja:</label>
+      <select id="sheetSelect"></select>
+
+      <label for="partyFilter">Partido:</label>
+      <select id="partyFilter">
+        <option value="">(Todos)</option>
+      </select>
+
+      <label for="searchBox">Buscar:</label>
+      <input id="searchBox" type="text" placeholder="texto libre..." />
+
+      <button id="resetBtn">Restablecer filtros</button>
+    </div>
+
+    <div class="grid">
+      <div>
+        <div class="cards-row">
+          <div class="card" style="flex:1">
+            <div>Total registros</div>
+            <div class="value" id="totalCount">0</div>
+          </div>
+          <div class="card" style="width:220px">
+            <div>Hojas totales</div>
+            <div class="value" id="sheetCount">0</div>
+          </div>
+        </div>
+
+        <div id="charts">
+          <div id="chart1"><canvas id="partyChart"></canvas></div>
+          <div id="chart2"><canvas id="advChart"></canvas></div>
+        </div>
+
+        <div id="table-container" class="card">
+          <table id="data-table" class="display" style="width:100%"></table>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h4>Mapa de México</h4>
+          <div id="map"></div>
+          <div style="margin-top:10px; display:flex; align-items:center;">
+            <div class="legend-item"><span class="dot" style="background:#6F2A38"></span> MORENA</div>
+            <div class="legend-item"><span class="dot" style="background:#1C408D"></span> PAN</div>
+            <div class="legend-item"><span class="dot" style="background:#F7931E"></span> MC</div>
+            <div class="legend-item"><span class="dot" style="background:#006600"></span> PVEM</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:12px;">
+          <h4>Resumen rápido</h4>
+          <div id="summaryText">Seleccione una hoja para ver el resumen.</div>
+        </div>
+      </div>
+    </div>
+
+    <footer>Generado automáticamente • Puedes publicar esto en Netlify o GitHub Pages para un enlace público.</footer>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    const partyColors = {
+      "MORENA": "#6F2A38",
+      "PAN": "#1C408D",
+      "MC": "#F7931E",
+      "PVEM": "#006600"
+    };
+
+    let allData = {};
+    let currentData = [];
+    let map, markersLayer;
+    let partyChart, advChart;
+    let dataTable;
+
+    function loadData() {
+      return fetch('data.json').then(r => r.json()).then(j => { allData = j; });
+    }
+
+    function populateSheetSelect() {
+      const sel = document.getElementById('sheetSelect');
+      sel.innerHTML = '';
+      const names = Object.keys(allData);
+      names.forEach((n,i) => {
+        const opt = document.createElement('option');
+        opt.value = n; opt.textContent = n;
+        sel.appendChild(opt);
+      });
+      document.getElementById('sheetCount').textContent = names.length;
+    }
+
+    function uniqueParties(data) {
+      const s = new Set();
+      data.forEach(r => {
+        const p = r['Partido Actual'] || r['Partido'] || r['PARTIDO'] || '';
+        if (p) s.add(p.trim());
+      });
+      return Array.from(s);
+    }
+
+    function populatePartyFilter(data) {
+      const pf = document.getElementById('partyFilter');
+      pf.innerHTML = '<option value="">(Todos)</option>';
+      uniqueParties(data).forEach(p => {
+        const opt = document.createElement('option'); opt.value = p; opt.textContent = p;
+        pf.appendChild(opt);
+      });
+    }
+
+    function renderTable(data) {
+      if ($.fn.dataTable.isDataTable('#data-table')) {
+        $('#data-table').DataTable().destroy();
+        $('#data-table').empty();
+      }
+      if (!data.length) {
+        $('#data-table').append('<thead><tr><th>Vacío</th></tr></thead>');
+        return;
+      }
+      const cols = Object.keys(data[0]).map(k => ({ title: k, data: k }));
+      dataTable = $('#data-table').DataTable({
+        data: data,
+        columns: cols,
+        pageLength: 10,
+        lengthMenu: [5,10,25,50]
+      });
+    }
+
+    function summarize(data) {
+      document.getElementById('totalCount').textContent = data.length;
+      const parties = {};
+      data.forEach(r => {
+        const p = (r['Partido Actual']||r['Partido']||r['PARTIDO']||'').toString().trim();
+        if (!p) return;
+        parties[p] = (parties[p]||0)+1;
+      });
+      const partyLabels = Object.keys(parties);
+      const partyValues = partyLabels.map(l => parties[l]);
+      updatePartyChart(partyLabels, partyValues);
+      updateAdvChart(data);
+      // summary text
+      const topParty = partyLabels.sort((a,b)=>parties[b]-parties[a])[0] || '(sin dato)';
+      document.getElementById('summaryText').innerHTML = `<strong>Registros:</strong> ${data.length}<br/><strong>Partido con más registros:</strong> ${topParty}`;
+    }
+
+    function updatePartyChart(labels, values) {
+      const ctx = document.getElementById('partyChart');
+      if (partyChart) partyChart.destroy();
+      partyChart = new Chart(ctx, {
+        type: 'pie',
+        data: { labels: labels, datasets: [{ data: values, backgroundColor: labels.map(l=>partyColors[l]||'#888') }] },
+        options: { plugins: { legend: { position: 'bottom' } } }
+      });
+    }
+
+    function parseNumber(v) {
+      if (v === null || v === undefined || v === '') return NaN;
+      const s = v.toString().replace('%','').replace('pts','').replace(',','.');
+      try { return parseFloat(s); } catch(e) { return NaN; }
+    }
+
+    function updateAdvChart(data) {
+      // calcular ventaja media por partido si existe columna con 'Ventaja' o 'Ventaja/Posición' etc.
+      const advByParty = {};
+      data.forEach(r=>{
+        const p = (r['Partido Actual']||r['Partido']||r['PARTIDO']||'').toString().trim();
+        let adv = NaN;
+        // buscar columnas que puedan contener ventaja
+        const candidates = Object.keys(r).filter(k=>k.toLowerCase().includes('vent') || k.toLowerCase().includes('pts') || k.toLowerCase().includes('ventaja') || k.toLowerCase().includes('resultado'));
+        for (const c of candidates) {
+          const num = parseNumber(r[c]);
+          if (!isNaN(num)) { adv = num; break; }
+        }
+        if (!p) return;
+        if (!isNaN(adv)) {
+          advByParty[p] = advByParty[p]||[]; advByParty[p].push(adv);
+        }
+      });
+      const labels = Object.keys(advByParty);
+      const means = labels.map(l => {
+        const arr = advByParty[l];
+        const s = arr.reduce((a,b)=>a+b,0);
+        return +(s/arr.length).toFixed(2);
+      });
+      const ctx2 = document.getElementById('advChart');
+      if (advChart) advChart.destroy();
+      advChart = new Chart(ctx2, {
+        type: 'bar',
+        data: { labels: labels, datasets: [{ label: 'Ventaja media', data: means, backgroundColor: labels.map(l=>partyColors[l]||'#888') }] },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero:true } } }
+      });
+    }
+
+    function initMap() {
+      map = L.map('map').setView([23.6345, -102.5528], 5);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18 }).addTo(map);
+      markersLayer = L.layerGroup().addTo(map);
+    }
+
+    function updateMapMarkers(data) {
+      markersLayer.clearLayers();
+      data.forEach(r=>{
+        const entidad = r['Entidad'] || r['ENTIDAD'] || r['Entidad Federativa'] || r['Estado'] || '';
+        if (!entidad) return;
+        const key = entidad.trim();
+        const centroids = {
+          "Aguascalientes":[21.8853,-102.2916],"Baja California":[30.8406,-115.2838],"Baja California Sur":[25.3333,-111.6667],
+          "Chihuahua":[28.6320,-106.0691],"Colima":[19.2403,-103.7240],"Guerrero":[17.4447,-99.5451],
+          "Michoacán":[19.5665,-101.7068],"Nayarit":[21.7514,-104.8455],"Nuevo León":[25.5922,-99.9962],
+          "Puebla":[19.0413,-98.2062],"Querétaro":[20.5888,-100.3899],"Quintana Roo":[19.8576,-86.8406],
+          "San Luis Potosí":[22.1565,-100.9855],"Sinaloa":[25.1721,-107.4795],"Sonora":[29.2972,-110.3309],
+          "Tlaxcala":[19.3139,-98.2401],"Zacatecas":[22.7709,-102.5833]
+        };
+        let normalized = key;
+        if (normalized === 'BC Sur') normalized = 'Baja California Sur';
+        if (normalized === 'Q. Roo') normalized = 'Quintana Roo';
+        if (normalized === 'SLP') normalized = 'San Luis Potosí';
+        const latlng = centroids[normalized];
+        if (!latlng) return;
+        const party = (r['Partido Actual']||r['Partido']||'').toString().trim();
+        const color = partyColors[party] || '#666';
+        const marker = L.circleMarker(latlng, { radius:8, color:color, fillColor:color, fillOpacity:0.9 }).addTo(markersLayer);
+        const popup = Object.keys(r).map(k=>`<strong>${k}:</strong> ${r[k]}`).join('<br/>');
+        marker.bindPopup(popup);
+      });
+      const layers = markersLayer.getLayers();
+      if (layers.length) {
+        const group = L.featureGroup(layers);
+        map.fitBounds(group.getBounds().pad(0.6));
+      } else {
+        map.setView([23.6345,-102.5528],5);
+      }
+    }
+
+    function applyFilters() {
+      const sheet = document.getElementById('sheetSelect').value;
+      const party = document.getElementById('partyFilter').value;
+      const search = document.getElementById('searchBox').value.toLowerCase().trim();
+      let data = allData[sheet] || [];
+      if (party) {
+        data = data.filter(r => ((r['Partido Actual']||r['Partido']||'')+'').toString().trim() === party);
+      }
+      if (search) {
+        data = data.filter(r => Object.values(r).join(' ').toLowerCase().includes(search));
+      }
+      currentData = data;
+      renderTable(data);
+      summarize(data);
+      updateMapMarkers(data);
+    }
+
+    document.getElementById('resetBtn').addEventListener('click', ()=> {
+      document.getElementById('partyFilter').value = '';
+      document.getElementById('searchBox').value = '';
+      applyFilters();
+    });
+
+    document.addEventListener('DOMContentLoaded', async ()=> {
+      await loadData();
+      populateSheetSelect();
+      const sel = document.getElementById('sheetSelect');
+      sel.addEventListener('change', ()=> {
+        const sheet = sel.value;
+        populatePartyFilter(allData[sheet] || []);
+        applyFilters();
+      });
+      document.getElementById('partyFilter').addEventListener('change', applyFilters);
+      document.getElementById('searchBox').addEventListener('input', applyFilters);
+      initMap();
+      // inicializar con primera hoja
+      const first = Object.keys(allData)[0];
+      if (first) {
+        document.getElementById('sheetSelect').value = first;
+        populatePartyFilter(allData[first] || []);
+        applyFilters();
+      }
+    });
+  </script>
+</body>
+</html>
